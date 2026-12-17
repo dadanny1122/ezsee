@@ -1,12 +1,5 @@
-# Add project specific R8 rules here.
-# AGP will combine all keep rule files in src/main/keepRules to pass to R8
-#
-# For more details, see
-#   https://d.android.com/r/tools/r8/keep-rules
+# R8 只用來移除沒用到的程式（縮小 APK），不混淆名稱，方便看當機紀錄。
+-dontobfuscate
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# 保留本 App 自己的所有類別與成員，避免小工具、無障礙服務等被系統用名稱呼叫時找不到而當掉。
+-keep class io.github.dadanny1122.ezsee.** { *; }

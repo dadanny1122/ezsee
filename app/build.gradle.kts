@@ -21,8 +21,8 @@ android {
     buildTypes {
         release {
             optimization {
-                // 先關掉 R8：開啟時 release 版一點小工具就當掉（debug 版正常）。查出原因、補好保留規則前維持關閉。
-                enable = false
+                // 開啟 R8 縮減以縮小 APK（約 11 MB → 2 MB）。保留規則在 src/main/keepRules/rules.keep：不混淆，並保留本 App 所有類別。
+                enable = true
             }
         }
     }
