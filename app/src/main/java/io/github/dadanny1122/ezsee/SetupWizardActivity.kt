@@ -1,19 +1,16 @@
 package io.github.dadanny1122.ezsee
 
-import android.annotation.SuppressLint
 import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.os.PowerManager
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -28,11 +25,14 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 
 /**
- * 首次設定精靈：一步一步問，按一下就跳到系統裡對的設定頁。
+ * 兩種畫面：
  *
- * 每次回到這個畫面都會重新偵測，已經做好的步驟自動打勾略過。
- * 這裡只負責「帶路」：所有開關都要使用者自己在系統畫面上按，不會也無法繞過系統限制；
- * 解除安裝也只是叫出系統的確認框，要使用者自己按「確定」。
+ * 1. 歡迎頁（第一次打開 App 自動出現一次）：只有一頁。說明對話捷徑裝好就能用、不需要任何權限，
+ *    可以一鍵把小工具加到桌面，按「開始使用」就關掉。
+ * 2. 進階功能設定（從 ⚙ 或歡迎頁的「選用」按鈕進來）：只有要用「充電邊緣光／電池每秒更新」
+ *    或「Gemini 自動同步」才需要。帶你解除「受限制的設定」並開啟無障礙服務，已完成的步驟自動略過。
+ *
+ * 這裡只負責帶路：開關都要使用者自己在系統畫面上按，App 沒辦法、也不會繞過系統限制。
  */
 class SetupWizardActivity : AppCompatActivity() {
 
@@ -40,36 +40,43 @@ class SetupWizardActivity : AppCompatActivity() {
         /** 改名前的舊版。它有自己的小工具和無障礙服務，名字很像，設定時容易開錯。 */
         const val OLD_PACKAGE = "com.example.myapplication"
 
+        const val EXTRA_MODE = "mode"
+        const val MODE_WELCOME = "welcome"
+        const val MODE_ADVANCED = "advanced"
+
         private const val PREFS = "setup_prefs"
-        private const val KEY_AUTO_SHOWN = "wizard_auto_shown_v1"
-        private const val STATE_SKIPPED = "skipped"
+        private const val KEY_AUTO_SHOWN = "wizard_auto_shown_v2"
+        private const val STATE_SKIPPED = "skipped_restricted"
 
         private const val BG = "#262624"
         private const val SURFACE = "#30302E"
         private const val ACCENT = "#4C7CF3"
         private const val TEXT = "#F5F4EE"
 
-        fun intent(context: Context) = Intent(context, SetupWizardActivity::class.java)
+        fun intent(context: Context, mode: String = MODE_WELCOME) =
+            Intent(context, SetupWizardActivity::class.java).putExtra(EXTRA_MODE, mode)
 
-        /** 第一次打開 App 時自動跳出一次；之後要從 ⚙ →「首次設定精靈」重新打開。 */
+        /** 第一次打開 App 時自動跳出歡迎頁一次。 */
         fun showOnceIfNeeded(activity: Activity) {
             val sp = activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (sp.getBoolean(KEY_AUTO_SHOWN, false)) return
             sp.edit().putBoolean(KEY_AUTO_SHOWN, true).apply()
-            activity.startActivity(intent(activity))
+            activity.startActivity(intent(activity, MODE_WELCOME))
+        }
+
+        /** 邊緣光／電池每秒更新用的無障礙服務是否已開啟。 */
+        fun glowServiceOn(context: Context): Boolean {
+            val me = ComponentName(context, EdgeGlowAccessibilityService::class.java)
+            val enabled = Settings.Secure.getString(
+                context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: return false
+            return enabled.split(':').any { ComponentName.unflattenFromString(it.trim()) == me }
         }
     }
 
-    private enum class Step(val title: String) {
-        CONFLICT("移除會衝突的舊版本"),
-        RESTRICTED("允許受限制的設定"),
-        ACCESSIBILITY("開啟無障礙服務"),
-        BATTERY("允許在背景執行"),
-        WIDGET("把小工具加到桌面"),
-    }
-
-    /** 使用者按了「略過／我做好了」的步驟（只記在這次精靈裡，重新打開精靈會再檢查一次）。 */
-    private val skipped = mutableSetOf<Step>()
+    private var mode = MODE_WELCOME
+    /** 進階設定裡，使用者按了「我做好了」略過「受限制的設定」這一步。 */
+    private var restrictedSkipped = false
     private lateinit var content: LinearLayout
 
     private val dp by lazy { resources.displayMetrics.density }
@@ -77,9 +84,8 @@ class SetupWizardActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        savedInstanceState?.getStringArrayList(STATE_SKIPPED)?.forEach { name ->
-            Step.entries.firstOrNull { it.name == name }?.let { skipped.add(it) }
-        }
+        mode = if (intent.getStringExtra(EXTRA_MODE) == MODE_ADVANCED) MODE_ADVANCED else MODE_WELCOME
+        restrictedSkipped = savedInstanceState?.getBoolean(STATE_SKIPPED, false) ?: false
         setContentView(buildUi())
     }
 
@@ -92,7 +98,7 @@ class SetupWizardActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putStringArrayList(STATE_SKIPPED, ArrayList(skipped.map { it.name }))
+        outState.putBoolean(STATE_SKIPPED, restrictedSkipped)
     }
 
     // ---------- 偵測 ----------
@@ -104,49 +110,20 @@ class SetupWizardActivity : AppCompatActivity() {
         false
     }
 
-    /** debug 版是用開發金鑰簽的；要改裝 ezsee-release.jks 簽的正式版，系統會因簽名不同拒絕覆蓋。 */
-    private fun isDebugBuild(): Boolean =
-        (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-
     /** 從 Play 商店安裝的 App 不會被「受限制的設定」鎖住。 */
     private fun installedFromPlay(): Boolean = runCatching {
         packageManager.getInstallSourceInfo(packageName).installingPackageName == "com.android.vending"
     }.getOrDefault(false)
 
-    private fun accessibilityOn(): Boolean {
-        val me = ComponentName(this, EdgeGlowAccessibilityService::class.java)
-        val enabled = Settings.Secure.getString(
-            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: return false
-        return enabled.split(':').any { ComponentName.unflattenFromString(it.trim()) == me }
-    }
-
-    private fun batteryUnrestricted(): Boolean =
-        getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(packageName) == true
-
-    private fun widgetOnHome(): Boolean {
-        val m = AppWidgetManager.getInstance(this)
-        return m.getAppWidgetIds(ComponentName(this, ClaudeWidget::class.java)).isNotEmpty() ||
-            m.getAppWidgetIds(ComponentName(this, GlowWidget::class.java)).isNotEmpty()
-    }
-
-    private fun conflictDetected(): Boolean = oldVersionInstalled() || isDebugBuild()
-
-    private fun autoDone(step: Step): Boolean = when (step) {
-        Step.CONFLICT -> !conflictDetected()
-        Step.RESTRICTED -> installedFromPlay() || accessibilityOn()
-        Step.ACCESSIBILITY -> accessibilityOn()
-        Step.BATTERY -> batteryUnrestricted()
-        Step.WIDGET -> widgetOnHome()
-    }
-
-    private fun isDone(step: Step): Boolean = (step in skipped) || autoDone(step)
+    private fun chatWidgetOnHome(): Boolean =
+        AppWidgetManager.getInstance(this)
+            .getAppWidgetIds(ComponentName(this, ClaudeWidget::class.java)).isNotEmpty()
 
     // ---------- 畫面 ----------
 
     private fun buildUi(): View {
         val root = FrameLayout(this).apply {
-            setOnClickListener { finish() } // 點卡片外面＝稍後再說
+            setOnClickListener { finish() } // 點卡片外面＝關閉
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -172,7 +149,7 @@ class SetupWizardActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         header.addView(TextView(this).apply {
-            text = "首次設定"
+            text = if (mode == MODE_ADVANCED) "充電邊緣光／自動同步" else "歡迎使用 Ezsee"
             textSize = 18f
             setTextColor(Color.parseColor(TEXT))
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -196,36 +173,49 @@ class SetupWizardActivity : AppCompatActivity() {
 
     private fun render() {
         content.removeAllViews()
-        val current = Step.entries.firstOrNull { !isDone(it) }
+        if (mode == MODE_ADVANCED) renderAdvanced() else renderWelcome()
+    }
 
-        // 進度列表
-        var n = 0
-        Step.entries.forEach { step ->
-            // 沒偵測到衝突就不顯示這一步，免得嚇到人
-            if (step == Step.CONFLICT && !conflictDetected()) return@forEach
-            n++
-            val mark = when {
-                step == current -> "➜"
-                isDone(step) -> "✓"
-                else -> "○"
+    /** 第一次打開：一頁說明，按「開始使用」就好，不需要做任何設定。 */
+    private fun renderWelcome() {
+        content.addView(body(
+            "對話捷徑裝好就能用，不需要任何權限或設定：點清單裡的對話，就會用官方 Claude／Gemini App 直接打開。"
+        ))
+        if (chatWidgetOnHome()) {
+            content.addView(hint("✓ 對話捷徑小工具已經在桌面上了"))
+        } else {
+            content.addView(button("把對話捷徑小工具加到桌面", primary = true) { pinWidget(ClaudeWidget::class.java) })
+        }
+        if (oldVersionInstalled()) {
+            content.addView(hint(
+                "手機上還裝著改名前的舊版 App，它的小工具名字很像，容易搞混。按下面會跳出系統的解除安裝確認框，要你自己按「確定」。"
+            ))
+            content.addView(button("解除安裝舊版", primary = false) { uninstall(OLD_PACKAGE) })
+        }
+        content.addView(hint(
+            "選用：「充電邊緣光」和電池小工具每秒更新，需要開啟無障礙服務。不用的話可以完全不理它，之後也能在 ⚙ 裡再設定。"
+        ))
+        content.addView(button("設定充電邊緣光（選用）", primary = false) {
+            mode = MODE_ADVANCED
+            startActivity(intent(this, MODE_ADVANCED))
+            finish()
+        })
+        content.addView(button("開始使用", primary = true) { finish() })
+    }
+
+    /** 進階：只在要用邊緣光／Gemini 自動同步時才需要。已完成的步驟自動略過。 */
+    private fun renderAdvanced() {
+        if (glowServiceOn(this)) {
+            content.addView(body("✓ 無障礙服務已經開好了，插上充電器就會出現邊緣光，電池小工具也會每秒更新。"))
+            if (ClaudeStore.experimentalSync(this)) {
+                content.addView(hint("要用 ⟳ 同步 Gemini 清單的話，在無障礙設定裡另外打開「Gemini 對話同步」。"))
+                content.addView(button("打開無障礙設定", primary = false) { openSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
             }
-            val note = if (step in skipped && !autoDone(step)) "（已略過）" else ""
-            content.addView(TextView(this).apply {
-                text = "$mark  $n. ${step.title}$note"
-                textSize = 14f
-                setTextColor(
-                    Color.parseColor(
-                        when {
-                            step == current -> TEXT
-                            isDone(step) -> "#88FFFFFF"
-                            else -> "#BBFFFFFF"
-                        }
-                    )
-                )
-                setPadding(4.dp(), 5.dp(), 4.dp(), 5.dp())
-            })
+            content.addView(button("完成", primary = true) { finish() })
+            return
         }
 
+        val needUnlock = !installedFromPlay() && !restrictedSkipped
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = pill(SURFACE)
@@ -233,127 +223,50 @@ class SetupWizardActivity : AppCompatActivity() {
         }
         content.addView(box, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 10.dp() })
+        ).apply { topMargin = 4.dp() })
 
-        when (current) {
-            null -> renderAllDone(box)
-            Step.CONFLICT -> renderConflict(box)
-            Step.RESTRICTED -> renderRestricted(box)
-            Step.ACCESSIBILITY -> renderAccessibility(box)
-            Step.BATTERY -> renderBattery(box)
-            Step.WIDGET -> renderWidget(box)
-        }
-
-        if (current != null) {
-            content.addView(TextView(this).apply {
-                text = "稍後再說（之後可在 ⚙ →「首次設定精靈」重新打開）"
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#77FFFFFF"))
-                setPadding(4.dp(), 12.dp(), 4.dp(), 4.dp())
-                setOnClickListener { finish() }
+        if (needUnlock) {
+            box.addView(title("1/2 解除受限制的設定"))
+            box.addView(body(
+                "Android 會先鎖住不是從 Play 商店安裝的 App 的無障礙設定，這只能由你自己解鎖（任何 App 都沒辦法代勞）：\n\n" +
+                    "按下面的按鈕 → 右上角 ⋮ →「允許受限制的設定」→ 用指紋或螢幕鎖確認 → 按返回回到這裡。"
+            ))
+            box.addView(button("打開 Ezsee 的應用程式資訊", primary = true) { openSafely(appDetailsIntent()) })
+            box.addView(hint(
+                "⋮ 裡找不到這個選項？系統要等你試著開過一次無障礙才會出現。先按「下一步」去開，開關是灰色的再回來。"
+            ))
+            box.addView(button("我做好了／下一步", primary = false) {
+                restrictedSkipped = true
+                render()
             })
-        }
-    }
-
-    private fun renderConflict(box: LinearLayout) {
-        box.addView(title(Step.CONFLICT.title))
-        if (oldVersionInstalled()) {
-            box.addView(body(
-                "手機上還裝著改名前的舊版 App（$OLD_PACKAGE）。它有自己的小工具和無障礙服務，" +
-                    "名字很像，設定時很容易開錯。建議先把它解除安裝。"
-            ))
-            box.addView(button("解除安裝舊版", primary = true) { uninstall(OLD_PACKAGE) })
-        }
-        if (isDebugBuild()) {
-            box.addView(body(
-                "目前裝的是開發用的 debug 版。正式版是用另一把金鑰（ezsee-release.jks）簽的，" +
-                    "系統會因為簽名不同而拒絕直接覆蓋安裝（顯示「套件與現有套件衝突」）。" +
-                    "如果你要改裝正式版，必須先解除安裝目前這個版本。\n\n" +
-                    "注意：解除安裝會清掉這支 App 裡的對話清單。請先回清單頁按「⤒ 匯出備份」，" +
-                    "裝好正式版後再用「⤓ 匯入檔案」匯回來。"
-            ))
-            box.addView(button("解除安裝目前這個版本", primary = !oldVersionInstalled()) { uninstall(packageName) })
-        }
-        box.addView(hint("按下去會跳出系統的解除安裝確認框，要你自己按「確定」才會移除。"))
-        box.addView(button("不用移除，下一步", primary = false) { skip(Step.CONFLICT) })
-    }
-
-    private fun renderRestricted(box: LinearLayout) {
-        box.addView(title(Step.RESTRICTED.title))
-        box.addView(body(
-            "Android 會先鎖住不是從 Play 商店安裝的 App 的「無障礙」等敏感設定，需要你自己解鎖一次：\n\n" +
-                "1. 按下面的按鈕，打開 Ezsee 的「應用程式資訊」。\n" +
-                "2. 點右上角 ⋮ →「允許受限制的設定」，再用指紋或螢幕鎖確認。\n" +
-                "3. 按返回鍵回到這裡。"
-        ))
-        box.addView(button("打開 Ezsee 的應用程式資訊", primary = true) { openSafely(appDetailsIntent()) })
-        box.addView(hint(
-            "右上角 ⋮ 裡找不到這個選項？那是因為系統要等你試著開過一次無障礙才會出現。" +
-                "先按「下一步」去開無障礙；如果開關是灰色的、或跳出「受限制的設定」，再回到這一步。"
-        ))
-        box.addView(button("我做好了／先做下一步", primary = false) { skip(Step.RESTRICTED) })
-    }
-
-    private fun renderAccessibility(box: LinearLayout) {
-        box.addView(title(Step.ACCESSIBILITY.title))
-        var text = "打開 Ezsee 的無障礙服務，電池小工具才能在螢幕亮著時每秒更新，插上充電器時也才會出現邊框光效。\n\n" +
-            "按下面的按鈕 → 在「已下載的應用程式」找到「Ezsee」→ 打開開關 → 按「允許」。\n\n" +
-            "這個服務只看充電狀態、畫光效，不會讀取畫面上的內容。"
-        if (ClaudeStore.experimentalSync(this)) {
-            text += "\n\n另一個「Gemini 對話同步」是選用的，只有要用 ⟳ 同步 Gemini 清單時才需要打開。"
-        }
-        box.addView(body(text))
-        box.addView(button("打開無障礙設定", primary = true) {
-            // 直接跳到單一服務的頁面是系統專用的 API，一般 App 只能打開無障礙清單
-            openSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        })
-        box.addView(hint("開關是灰色的，或跳出「受限制的設定」？代表還沒完成上一步。"))
-        box.addView(button("回上一步：允許受限制的設定", primary = false) {
-            skipped.remove(Step.RESTRICTED)
-            render()
-        })
-        box.addView(button("略過這一步", primary = false) { skip(Step.ACCESSIBILITY) })
-    }
-
-    private fun renderBattery(box: LinearLayout) {
-        box.addView(title(Step.BATTERY.title))
-        box.addView(body(
-            "讓 Android 不要為了省電把 Ezsee 停掉，小工具和光效才不會過一陣子就不動。\n\n" +
-                "按下面的按鈕，在跳出的視窗按「允許」。" +
-                "（如果跳到的是清單頁：找到 Ezsee → 選「不限制」。）"
-        ))
-        box.addView(button("允許 Ezsee 在背景執行", primary = true) { requestBatteryExemption() })
-        box.addView(hint("這一步是建議，不做也能用，只是有些時候小工具會比較慢才更新。"))
-        box.addView(button("略過這一步", primary = false) { skip(Step.BATTERY) })
-    }
-
-    private fun renderWidget(box: LinearLayout) {
-        box.addView(title(Step.WIDGET.title))
-        val m = AppWidgetManager.getInstance(this)
-        if (m.isRequestPinAppWidgetSupported) {
-            box.addView(body("最後把小工具放到桌面。按下面的按鈕，系統會問你要不要加入，按「新增」就好。"))
-            box.addView(button("加入「對話捷徑」小工具", primary = true) { pinWidget(ClaudeWidget::class.java) })
-            box.addView(button("加入「電池」小工具", primary = true) { pinWidget(GlowWidget::class.java) })
-            box.addView(hint("也可以自己加：在桌面空白處長按 →「小工具」→ 找到 Ezsee。"))
         } else {
-            box.addView(body("最後把小工具放到桌面：回到桌面，在空白處長按 →「小工具」→ 找到 Ezsee，按住拖到桌面上。"))
+            box.addView(title(if (installedFromPlay()) "開啟無障礙服務" else "2/2 開啟無障礙服務"))
+            var text = "按下面的按鈕 → 在「已下載的應用程式」找到「Ezsee」→ 打開開關 → 按「允許」。\n\n" +
+                "這個服務只看充電狀態、畫邊緣光，不會讀取畫面上的內容。"
+            if (ClaudeStore.experimentalSync(this)) {
+                text += "\n\n要用 ⟳ 同步 Gemini 清單的話，同一頁再打開「Gemini 對話同步」。"
+            }
+            box.addView(body(text))
+            box.addView(button("打開無障礙設定", primary = true) { openSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+            if (!installedFromPlay()) {
+                box.addView(hint("開關是灰色的，或跳出「受限制的設定」？代表還要先解鎖。"))
+                box.addView(button("回上一步", primary = false) {
+                    restrictedSkipped = false
+                    render()
+                })
+            }
         }
-        box.addView(button("略過這一步", primary = false) { skip(Step.WIDGET) })
-    }
-
-    private fun renderAllDone(box: LinearLayout) {
-        box.addView(title("全部設定好了 🎉"))
-        box.addView(body("之後想再檢查一次，可以在清單右上角 ⚙ →「首次設定精靈」重新打開。"))
-        box.addView(button("完成", primary = true) { finish() })
+        content.addView(TextView(this).apply {
+            text = "先不用"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#77FFFFFF"))
+            setPadding(4.dp(), 12.dp(), 4.dp(), 4.dp())
+            setOnClickListener { finish() }
+        })
     }
 
     // ---------- 動作 ----------
-
-    private fun skip(step: Step) {
-        skipped.add(step)
-        render()
-    }
 
     private fun appDetailsIntent() =
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
@@ -363,21 +276,14 @@ class SetupWizardActivity : AppCompatActivity() {
         openSafely(Intent(Intent.ACTION_DELETE, Uri.fromParts("package", pkg, null)))
     }
 
-    @SuppressLint("BatteryLife")
-    private fun requestBatteryExemption() {
-        openSafely(
-            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.fromParts("package", packageName, null)),
-            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
-            appDetailsIntent()
-        )
-    }
-
     private fun pinWidget(provider: Class<*>) {
         val ok = runCatching {
-            AppWidgetManager.getInstance(this).requestPinAppWidget(ComponentName(this, provider), null, null)
+            val m = AppWidgetManager.getInstance(this)
+            m.isRequestPinAppWidgetSupported &&
+                m.requestPinAppWidget(ComponentName(this, provider), null, null)
         }.getOrDefault(false)
         if (!ok) {
-            Toast.makeText(this, "這個桌面不支援自動加入，請在桌面空白處長按 →「小工具」→ 找 Ezsee", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "請在桌面空白處長按 →「小工具」→ 找 Ezsee", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -408,7 +314,7 @@ class SetupWizardActivity : AppCompatActivity() {
         textSize = 14f
         setLineSpacing(0f, 1.25f)
         setTextColor(Color.parseColor("#DDFFFFFF"))
-        setPadding(0, 0, 0, 10.dp())
+        setPadding(0, 4.dp(), 0, 10.dp())
     }
 
     private fun hint(t: String) = TextView(this).apply {
@@ -416,7 +322,7 @@ class SetupWizardActivity : AppCompatActivity() {
         textSize = 12f
         setLineSpacing(0f, 1.2f)
         setTextColor(Color.parseColor("#88FFFFFF"))
-        setPadding(0, 4.dp(), 0, 6.dp())
+        setPadding(0, 10.dp(), 0, 2.dp())
     }
 
     private fun button(label: String, primary: Boolean, onClick: () -> Unit) = TextView(this).apply {
@@ -424,7 +330,7 @@ class SetupWizardActivity : AppCompatActivity() {
         textSize = 14f
         gravity = Gravity.CENTER
         setTextColor(Color.parseColor(if (primary) "#FFFFFF" else TEXT))
-        background = if (primary) pill(ACCENT) else pill(BG)
+        background = if (primary) pill(ACCENT) else pill("#3D3D3A")
         setPadding(12.dp(), 11.dp(), 12.dp(), 11.dp())
         layoutParams = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT

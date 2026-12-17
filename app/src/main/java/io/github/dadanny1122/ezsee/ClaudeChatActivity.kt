@@ -200,8 +200,9 @@ class ClaudeChatActivity : AppCompatActivity() {
         android.app.AlertDialog.Builder(this)
             .setTitle("設定")
             .setView(layout)
-            .setNeutralButton("首次設定精靈") { _, _ ->
-                startActivity(SetupWizardActivity.intent(this))
+            .setNeutralButton("充電邊緣光") { _, _ ->
+                // 只有邊緣光／Gemini 自動同步需要無障礙；這裡帶使用者解除受限制的設定並開啟
+                startActivity(SetupWizardActivity.intent(this, SetupWizardActivity.MODE_ADVANCED))
             }
             .setNegativeButton("取消", null)
             .setPositiveButton("儲存") { _, _ ->

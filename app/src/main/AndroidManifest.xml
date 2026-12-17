@@ -5,10 +5,8 @@
     <!-- 只有實驗性的「App 內登入同步」需要網路；開對話都交給官方 App -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- 首次設定精靈：叫出系統的解除安裝確認框（舊版／debug 版衝突時；使用者要自己按確定） -->
+    <!-- 首次設定精靈：叫出系統的解除安裝確認框（偵測到改名前的舊版時；使用者要自己按確定） -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <!-- 首次設定精靈：跳出系統「允許在背景執行」的詢問框 -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- 讓小工具能找到並打開官方 Gemini／Claude App -->
     <queries>
