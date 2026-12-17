@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Ezsee</string>
+    <string name="appwidget_text">EXAMPLE</string>
+    <string name="add_widget">Add widget</string>
+    <string name="app_widget_description">This is an app widget description</string>
+    <string name="claude_widget_description">把 Claude／Gemini 對話釘在桌面，一點就用官方 App 打開，不需要 API 金鑰</string>
+    <string name="gemini_sync_label">Gemini 對話同步（桌面小工具）</string>
+    <string name="gemini_sync_description">只在 Gemini App 裡運作：按小工具的 ⟳ 時讀取側邊欄的對話標題，點清單項目時幫你點開那則對話。不讀對話內容，不讀其他 App，資料只存在這支手機。</string>
+</resources>

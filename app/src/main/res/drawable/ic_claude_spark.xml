@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仿 Claude 風格的橘色星芒（自繪，非官方圖檔） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#D97757"
+        android:pathData="M12.00,1.00 L12.83,8.91 L17.50,2.47 L14.26,9.74 L21.53,6.50 L15.09,11.17 L23.00,12.00 L15.09,12.83 L21.53,17.50 L14.26,14.26 L17.50,21.53 L12.83,15.09 L12.00,23.00 L11.17,15.09 L6.50,21.53 L9.74,14.26 L2.47,17.50 L8.91,12.83 L1.00,12.00 L8.91,11.17 L2.47,6.50 L9.74,9.74 L6.50,2.47 L11.17,8.91Z" />
+</vector>
