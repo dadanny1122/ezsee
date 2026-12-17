@@ -305,13 +305,8 @@ class SetupWizardActivity : AppCompatActivity() {
         }
         box.addView(body(text))
         box.addView(button("打開無障礙設定", primary = true) {
-            openSafely(
-                Intent(Settings.ACTION_ACCESSIBILITY_DETAILS_SETTINGS).putExtra(
-                    Intent.EXTRA_COMPONENT_NAME,
-                    ComponentName(this, EdgeGlowAccessibilityService::class.java).flattenToString()
-                ),
-                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            )
+            // 直接跳到單一服務的頁面是系統專用的 API，一般 App 只能打開無障礙清單
+            openSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
         box.addView(hint("開關是灰色的，或跳出「受限制的設定」？代表還沒完成上一步。"))
         box.addView(button("回上一步：允許受限制的設定", primary = false) {
